@@ -36,5 +36,7 @@ export async function postEvents(payload: Envelope[]): Promise<void> {
     headers: { "content-type": "application/json" },
     body: JSON.stringify(payload),
     signal: AbortSignal.timeout(5000),
-  }).catch(() => {})
+  }).catch(() => {
+    // metrics are best-effort; swallow network errors silently
+  })
 }

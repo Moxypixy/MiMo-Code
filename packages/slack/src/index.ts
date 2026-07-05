@@ -47,7 +47,9 @@ async function handleToolUpdate(part: ToolPart, channel: string, thread: string)
       thread_ts: thread,
       text: toolMessage,
     })
-    .catch(() => {})
+    .catch((err) => {
+      console.error("failed to post tool update to Slack", err)
+    })
 }
 
 app.use(async ({ next, context }) => {

@@ -143,7 +143,9 @@ export async function CopilotAuthPlugin(input: PluginInput): Promise<Hooks> {
                     isAgent: !(last?.role === "user" && hasNonToolCalls) || imgMsg(last),
                   }
                 }
-              } catch {}
+              } catch (e) {
+                log.warn("failed to parse copilot request body for vision/agent detection", { error: e as Error })
+              }
               return { isVision: false, isAgent: false }
             })
 

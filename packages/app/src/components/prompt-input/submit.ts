@@ -243,7 +243,9 @@ export function createPromptSubmit(input: PromptSubmitInput) {
       .abort({
         sessionID,
       })
-      .catch(() => {})
+      .catch((e) => {
+        console.warn("failed to abort session", e)
+      })
   }
 
   const restoreCommentItems = (items: CommentItem[]) => {

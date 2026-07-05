@@ -3,6 +3,9 @@ import { Effect, Layer, Record, Result, Schema, Context } from "effect"
 import { zod } from "@/util/effect-zod"
 import { Global } from "../global"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
+import { Log } from "../util"
+
+const log = Log.create({ service: "auth" })
 
 export const OAUTH_DUMMY_KEY = "mimocode-oauth-dummy-key"
 
@@ -59,7 +62,9 @@ export const layer = Layer.effect(
       if (process.env.MIMOCODE_AUTH_CONTENT) {
         try {
           return JSON.parse(process.env.MIMOCODE_AUTH_CONTENT)
-        } catch (err) {}
+        } catch (err) {
+          log.warn("MIMOCODE_AUTH_CONTENT contains invalid JSON, falling back to file-based auth", { error: err as Error })
+        }
       }
 
       const data = (yield* fsys.readJson(file).pipe(Effect.orElseSucceed(() => ({})))) as Record<string, unknown>

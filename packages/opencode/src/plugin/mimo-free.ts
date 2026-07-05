@@ -23,7 +23,9 @@ function getClientFingerprint(): string {
       fingerprintCache = existing
       return existing
     }
-  } catch {}
+  } catch (err) {
+    log.warn("could not read fingerprint file", { error: err as Error })
+  }
   const cpu = os.cpus()[0]?.model ?? "unknown-cpu"
   const username = (() => {
     try {
@@ -52,7 +54,9 @@ function parseExp(jwt: string): number {
   try {
     const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf-8"))
     if (typeof payload.exp === "number") return payload.exp * 1000
-  } catch {}
+  } catch (err) {
+    log.warn("could not parse JWT expiry, using default", { error: err as Error })
+  }
   return Date.now() + 50 * 60_000
 }
 
