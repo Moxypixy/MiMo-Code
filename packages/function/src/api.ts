@@ -1,6 +1,6 @@
 import { Hono } from "hono"
 import { DurableObject } from "cloudflare:workers"
-import { randomUUID } from "node:crypto"
+import { randomUUID, timingSafeEqual } from "node:crypto"
 import { jwtVerify, createRemoteJWKSet } from "jose"
 import { createAppAuth } from "@octokit/auth-app"
 import { Octokit } from "@octokit/rest"
@@ -10,6 +10,15 @@ type Env = {
   SYNC_SERVER: DurableObjectNamespace<SyncServer>
   Bucket: R2Bucket
   WEB_DOMAIN: string
+  FEISHU_VERIFICATION_TOKEN?: string
+}
+
+const encoder = new TextEncoder()
+function safeEqual(a: string, b: string) {
+  const left = encoder.encode(a)
+  const right = encoder.encode(b)
+  if (left.length !== right.length) return false
+  return timingSafeEqual(left, right)
 }
 
 export class SyncServer extends DurableObject<Env> {
@@ -84,7 +93,8 @@ export class SyncServer extends DurableObject<Env> {
   }
 
   public async assertSecret(secret: string) {
-    if (secret !== (await this.getSecret())) throw new Error("Invalid secret")
+    const stored = await this.getSecret()
+    if (!stored || !safeEqual(secret, stored)) throw new Error("Invalid secret")
   }
 
   private async getSecret() {
@@ -141,7 +151,7 @@ export default new Hono<{ Bindings: Env }>()
     const body = await c.req.json<{ sessionShortName: string; adminSecret: string }>()
     const sessionShortName = body.sessionShortName
     const adminSecret = body.adminSecret
-    if (adminSecret !== Resource.ADMIN_SECRET.value) throw new Error("Invalid admin secret")
+    if (!safeEqual(adminSecret, Resource.ADMIN_SECRET.value)) throw new Error("Invalid admin secret")
     const id = c.env.SYNC_SERVER.idFromName(sessionShortName)
     const stub = c.env.SYNC_SERVER.get(id)
     await stub.clear()
@@ -204,6 +214,10 @@ export default new Hono<{ Bindings: Env }>()
   .post("/feishu", async (c) => {
     const body = (await c.req.json()) as {
       challenge?: string
+      token?: string
+      header?: {
+        token?: string
+      }
       event?: {
         message?: {
           message_id?: string
@@ -215,6 +229,17 @@ export default new Hono<{ Bindings: Env }>()
       }
     }
     console.log(JSON.stringify(body, null, 2))
+
+    // Verify the request originates from Feishu using the configured verification token.
+    // Skipped when unset to preserve existing deployments (see AuthMiddleware pattern).
+    const verificationToken = c.env.FEISHU_VERIFICATION_TOKEN
+    if (verificationToken) {
+      const provided = body.header?.token ?? body.token
+      if (!provided || !safeEqual(provided, verificationToken)) {
+        return c.json({ error: "Invalid verification token" }, { status: 401 })
+      }
+    }
+
     const challenge = body.challenge
     if (challenge) return c.json({ challenge })
 
