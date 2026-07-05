@@ -4,18 +4,16 @@ import { Effect } from "effect"
 import * as Tool from "./tool"
 import { Bus } from "../bus"
 import { FileWatcher } from "../file/watcher"
-import { Instance } from "../project/instance"
 import { SessionCwd } from "./session-cwd"
 import { Patch } from "../patch"
-import { createTwoFilesPatch, diffLines } from "diff"
 import { assertWriteAllowed } from "./external-directory"
-import { trimDiff } from "./edit"
 import { LSP } from "../lsp"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
 import DESCRIPTION from "./apply_patch.txt"
 import { File } from "../file"
 import { Format } from "../format"
 import { Global } from "../global"
+import { makePatch, computeDiffStats, relativeWorktreePath } from "./diff-util"
 
 const PatchParams = z.object({
   patchText: z.string().describe("The full patch text that describes all changes to be made"),
@@ -74,14 +72,8 @@ export const ApplyPatchTool = Tool.define(
             const oldContent = ""
             const newContent =
               hunk.contents.length === 0 || hunk.contents.endsWith("\n") ? hunk.contents : `${hunk.contents}\n`
-            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, newContent))
-
-            let additions = 0
-            let deletions = 0
-            for (const change of diffLines(oldContent, newContent)) {
-              if (change.added) additions += change.count || 0
-              if (change.removed) deletions += change.count || 0
-            }
+            const diff = makePatch(filePath, oldContent, newContent)
+            const stats = computeDiffStats(oldContent, newContent)
 
             fileChanges.push({
               filePath,
@@ -89,8 +81,8 @@ export const ApplyPatchTool = Tool.define(
               newContent,
               type: "add",
               diff,
-              additions,
-              deletions,
+              additions: stats.additions,
+              deletions: stats.deletions,
             })
 
             totalDiff += diff + "\n"
@@ -99,8 +91,8 @@ export const ApplyPatchTool = Tool.define(
 
           case "update": {
             // Check if file exists for update
-            const stats = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
-            if (!stats || stats.type === "Directory") {
+            const fileStat = yield* afs.stat(filePath).pipe(Effect.catch(() => Effect.succeed(undefined)))
+            if (!fileStat || fileStat.type === "Directory") {
               return yield* Effect.fail(
                 new Error(`apply_patch verification failed: Failed to read file to update: ${filePath}`),
               )
@@ -117,14 +109,8 @@ export const ApplyPatchTool = Tool.define(
               return yield* Effect.fail(new Error(`apply_patch verification failed: ${error}`))
             }
 
-            const diff = trimDiff(createTwoFilesPatch(filePath, filePath, oldContent, newContent))
-
-            let additions = 0
-            let deletions = 0
-            for (const change of diffLines(oldContent, newContent)) {
-              if (change.added) additions += change.count || 0
-              if (change.removed) deletions += change.count || 0
-            }
+            const diff = makePatch(filePath, oldContent, newContent)
+            const diffStats = computeDiffStats(oldContent, newContent)
 
             const movePath = hunk.move_path ? path.resolve(SessionCwd.get(ctx.sessionID), hunk.move_path) : undefined
             yield* assertWriteAllowed(ctx, movePath)
@@ -136,8 +122,8 @@ export const ApplyPatchTool = Tool.define(
               type: hunk.move_path ? "move" : "update",
               movePath,
               diff,
-              additions,
-              deletions,
+              additions: diffStats.additions,
+              deletions: diffStats.deletions,
             })
 
             totalDiff += diff + "\n"
@@ -156,7 +142,7 @@ export const ApplyPatchTool = Tool.define(
                   ),
                 ),
               )
-            const deleteDiff = trimDiff(createTwoFilesPatch(filePath, filePath, contentToDelete, ""))
+            const deleteDiff = makePatch(filePath, contentToDelete, "")
 
             const deletions = contentToDelete.split("\n").length
 
@@ -179,7 +165,7 @@ export const ApplyPatchTool = Tool.define(
       // Build per-file metadata for UI rendering (used for both permission and result)
       const files = fileChanges.map((change) => ({
         filePath: change.filePath,
-        relativePath: path.relative(Instance.worktree, change.movePath ?? change.filePath).replaceAll("\\", "/"),
+        relativePath: relativeWorktreePath(change.movePath ?? change.filePath),
         type: change.type,
         patch: change.diff,
         additions: change.additions,
@@ -197,7 +183,7 @@ export const ApplyPatchTool = Tool.define(
       // memory writes — the askEditUnlessMemory deferral used by write.ts/edit.ts
       // is structurally already satisfied here. Left as a direct ctx.ask.
       if (permissionChanges.length > 0) {
-        const relativePaths = permissionChanges.map((c) => path.relative(Instance.worktree, c.filePath).replaceAll("\\", "/"))
+        const relativePaths = permissionChanges.map((c) => relativeWorktreePath(c.filePath))
         yield* ctx.ask({
           permission: "edit",
           patterns: relativePaths,
@@ -268,14 +254,9 @@ export const ApplyPatchTool = Tool.define(
 
       // Generate output summary
       const summaryLines = fileChanges.map((change) => {
-        if (change.type === "add") {
-          return `A ${path.relative(Instance.worktree, change.filePath).replaceAll("\\", "/")}`
-        }
-        if (change.type === "delete") {
-          return `D ${path.relative(Instance.worktree, change.filePath).replaceAll("\\", "/")}`
-        }
-        const target = change.movePath ?? change.filePath
-        return `M ${path.relative(Instance.worktree, target).replaceAll("\\", "/")}`
+        if (change.type === "add") return `A ${relativeWorktreePath(change.filePath)}`
+        if (change.type === "delete") return `D ${relativeWorktreePath(change.filePath)}`
+        return `M ${relativeWorktreePath(change.movePath ?? change.filePath)}`
       })
       let output = `Success. Updated the following files:\n${summaryLines.join("\n")}`
 
@@ -284,8 +265,7 @@ export const ApplyPatchTool = Tool.define(
         const target = change.movePath ?? change.filePath
         const block = LSP.Diagnostic.report(target, diagnostics[AppFileSystem.normalizePath(target)] ?? [])
         if (!block) continue
-        const rel = path.relative(Instance.worktree, target).replaceAll("\\", "/")
-        output += `\n\nLSP errors detected in ${rel}, please fix:\n${block}`
+        output += `\n\nLSP errors detected in ${relativeWorktreePath(target)}, please fix:\n${block}`
       }
 
       return {

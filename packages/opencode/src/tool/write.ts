@@ -3,7 +3,6 @@ import * as path from "path"
 import { Effect } from "effect"
 import * as Tool from "./tool"
 import { LSP } from "../lsp"
-import { createTwoFilesPatch } from "diff"
 import DESCRIPTION from "./write.txt"
 import { Bus } from "../bus"
 import { File } from "../file"
@@ -11,9 +10,8 @@ import { FileWatcher } from "../file/watcher"
 import { Format } from "../format"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
 import { Instance } from "../project/instance"
-import { SessionCwd } from "./session-cwd"
-import { trimDiff } from "./edit"
 import { assertWriteAllowed, askEditUnlessMemory } from "./external-directory"
+import { resolveToolPath, makePatch } from "./diff-util"
 
 const MAX_PROJECT_DIAGNOSTICS_FILES = 5
 
@@ -33,15 +31,13 @@ export const WriteTool = Tool.define(
       }),
       execute: (params: { content: string; filePath: string }, ctx: Tool.Context) =>
         Effect.gen(function* () {
-          const filepath = path.isAbsolute(params.filePath)
-            ? params.filePath
-            : path.join(SessionCwd.get(ctx.sessionID), params.filePath)
+          const filepath = resolveToolPath(params.filePath, ctx.sessionID)
           yield* assertWriteAllowed(ctx, filepath)
 
           const exists = yield* fs.existsSafe(filepath)
           const contentOld = exists ? yield* fs.readFileString(filepath) : ""
 
-          const diff = trimDiff(createTwoFilesPatch(filepath, filepath, contentOld, params.content))
+          const diff = makePatch(filepath, contentOld, params.content)
           yield* askEditUnlessMemory(ctx, filepath, {
             patterns: [path.relative(Instance.worktree, filepath)],
             diff,
