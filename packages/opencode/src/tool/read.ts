@@ -9,7 +9,7 @@ import { LSP } from "../lsp"
 import DESCRIPTION from "./read.txt"
 import { Instance } from "../project/instance"
 import { assertExternalDirectoryEffect } from "./external-directory"
-import { SessionCwd } from "./session-cwd"
+import { resolveToolPath } from "./diff-util"
 import { Instruction } from "../session/instruction"
 import { isImageAttachment, isPdfAttachment, sniffAttachmentMime } from "@/util/media"
 
@@ -146,10 +146,7 @@ export const ReadTool = Tool.define(
         return yield* Effect.fail(new Error("offset must be greater than or equal to 1"))
       }
 
-      let filepath = params.filePath
-      if (!path.isAbsolute(filepath)) {
-        filepath = path.resolve(SessionCwd.get(ctx.sessionID), filepath)
-      }
+      let filepath = resolveToolPath(params.filePath, ctx.sessionID)
       if (process.platform === "win32") {
         filepath = AppFileSystem.normalizePath(filepath)
       }

@@ -8,16 +8,15 @@ import * as path from "path"
 import { Effect, Semaphore } from "effect"
 import * as Tool from "./tool"
 import { LSP } from "../lsp"
-import { createTwoFilesPatch, diffLines } from "diff"
 import DESCRIPTION from "./edit.txt"
 import { File } from "../file"
 import { FileWatcher } from "../file/watcher"
 import { Bus } from "../bus"
 import { Format } from "../format"
 import { Instance } from "../project/instance"
-import { SessionCwd } from "./session-cwd"
 import { Snapshot } from "@/snapshot"
 import { assertWriteAllowed, askEditUnlessMemory } from "./external-directory"
+import { resolveToolPath, makePatch, computeDiffStats } from "./diff-util"
 import { AppFileSystem } from "@mimo-ai/shared/filesystem"
 
 function normalizeLineEndings(text: string): string {
@@ -73,9 +72,7 @@ export const EditTool = Tool.define(
             throw new Error("No changes to apply: oldString and newString are identical.")
           }
 
-          const filePath = path.isAbsolute(params.filePath)
-            ? params.filePath
-            : path.join(SessionCwd.get(ctx.sessionID), params.filePath)
+          const filePath = resolveToolPath(params.filePath, ctx.sessionID)
           yield* assertWriteAllowed(ctx, filePath)
 
           let diff = ""
@@ -86,7 +83,7 @@ export const EditTool = Tool.define(
               if (params.oldString === "") {
                 const existed = yield* afs.existsSafe(filePath)
                 contentNew = params.newString
-                diff = trimDiff(createTwoFilesPatch(filePath, filePath, contentOld, contentNew))
+                diff = makePatch(filePath, contentOld, contentNew)
                 yield* askEditUnlessMemory(ctx, filePath, {
                   patterns: [path.relative(Instance.worktree, filePath)],
                   diff,
@@ -112,14 +109,7 @@ export const EditTool = Tool.define(
 
               contentNew = replace(contentOld, old, next, params.replaceAll)
 
-              diff = trimDiff(
-                createTwoFilesPatch(
-                  filePath,
-                  filePath,
-                  normalizeLineEndings(contentOld),
-                  normalizeLineEndings(contentNew),
-                ),
-              )
+              diff = makePatch(filePath, normalizeLineEndings(contentOld), normalizeLineEndings(contentNew))
               yield* askEditUnlessMemory(ctx, filePath, {
                 patterns: [path.relative(Instance.worktree, filePath)],
                 diff,
@@ -133,26 +123,16 @@ export const EditTool = Tool.define(
                 event: "change",
               })
               contentNew = yield* afs.readFileString(filePath)
-              diff = trimDiff(
-                createTwoFilesPatch(
-                  filePath,
-                  filePath,
-                  normalizeLineEndings(contentOld),
-                  normalizeLineEndings(contentNew),
-                ),
-              )
+              diff = makePatch(filePath, normalizeLineEndings(contentOld), normalizeLineEndings(contentNew))
             }).pipe(Effect.orDie),
           )
 
+          const stats = computeDiffStats(contentOld, contentNew)
           const filediff: Snapshot.FileDiff = {
             file: filePath,
             patch: diff,
-            additions: 0,
-            deletions: 0,
-          }
-          for (const change of diffLines(contentOld, contentNew)) {
-            if (change.added) filediff.additions += change.count || 0
-            if (change.removed) filediff.deletions += change.count || 0
+            additions: stats.additions,
+            deletions: stats.deletions,
           }
 
           yield* ctx.metadata({
@@ -609,41 +589,8 @@ export const ContextAwareReplacer: Replacer = function* (content, find) {
   }
 }
 
-export function trimDiff(diff: string): string {
-  const lines = diff.split("\n")
-  const contentLines = lines.filter(
-    (line) =>
-      (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) &&
-      !line.startsWith("---") &&
-      !line.startsWith("+++"),
-  )
-
-  if (contentLines.length === 0) return diff
-
-  let min = Infinity
-  for (const line of contentLines) {
-    const content = line.slice(1)
-    if (content.trim().length > 0) {
-      const match = content.match(/^(\s*)/)
-      if (match) min = Math.min(min, match[1].length)
-    }
-  }
-  if (min === Infinity || min === 0) return diff
-  const trimmedLines = lines.map((line) => {
-    if (
-      (line.startsWith("+") || line.startsWith("-") || line.startsWith(" ")) &&
-      !line.startsWith("---") &&
-      !line.startsWith("+++")
-    ) {
-      const prefix = line[0]
-      const content = line.slice(1)
-      return prefix + content.slice(min)
-    }
-    return line
-  })
-
-  return trimmedLines.join("\n")
-}
+// Re-export trimDiff from the shared utility for backward compatibility
+export { trimDiff } from "./diff-util"
 
 export function replace(content: string, oldString: string, newString: string, replaceAll = false): string {
   if (oldString === newString) {
