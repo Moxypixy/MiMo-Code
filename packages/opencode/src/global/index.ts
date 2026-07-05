@@ -47,8 +47,10 @@ if (version !== CACHE_VERSION) {
         }),
       ),
     )
-  } catch {}
-  await Filesystem.write(path.join(Path.cache, "version"), CACHE_VERSION)
+    await Filesystem.write(path.join(Path.cache, "version"), CACHE_VERSION)
+  } catch (err) {
+    console.error("failed to clear cache directory", err)
+  }
 }
 
 export * as Global from "."

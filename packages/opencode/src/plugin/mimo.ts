@@ -16,7 +16,9 @@ function getKeyName(): string {
   try {
     const existing = fs.readFileSync(filePath, "utf-8").trim()
     if (existing) return existing
-  } catch {}
+  } catch (err) {
+    log.warn("could not read key name file", { error: err as Error })
+  }
   const name = `mimo-code-cli-key-${crypto.randomBytes(4).toString("hex")}`
   fs.writeFileSync(filePath, name)
   return name

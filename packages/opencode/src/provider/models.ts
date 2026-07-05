@@ -128,7 +128,9 @@ const fetchApi = async () => {
 }
 
 export const Data = lazy(async () => {
-  const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch(() => {})
+  const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch((e) => {
+    log.warn("failed to read models cache", { error: e })
+  })
   if (result) return result
   // @ts-ignore
   const snapshot = await import("./models-snapshot.js")
@@ -137,7 +139,9 @@ export const Data = lazy(async () => {
   if (snapshot) return snapshot
   if (Flag.MIMOCODE_DISABLE_MODELS_FETCH) return {}
   return Flock.withLock(`models-dev:${filepath}`, async () => {
-    const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch(() => {})
+    const result = await Filesystem.readJson(Flag.MIMOCODE_MODELS_PATH ?? filepath).catch((e) => {
+      log.warn("failed to read models cache inside lock", { error: e })
+    })
     if (result) return result
     const result2 = await fetchApi()
     if (result2.ok) {

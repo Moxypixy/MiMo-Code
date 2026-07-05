@@ -209,7 +209,9 @@ export const TuiThreadCommand = cmd({
           }
 
       setTimeout(() => {
-        client.call("checkUpgrade", { directory: cwd }).catch(() => {})
+        client.call("checkUpgrade", { directory: cwd }).catch((e) => {
+          Log.Default.warn("upgrade check failed", { error: e })
+        })
       }, 1000).unref?.()
 
       try {
